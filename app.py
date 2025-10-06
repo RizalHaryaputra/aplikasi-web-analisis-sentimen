@@ -1,78 +1,81 @@
 import streamlit as st
-from textblob import TextBlob
 import pandas as pd
 import altair as alt
-from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
+from transformers import AutoTokenizer, AutoModelForSequenceClassification
+import torch
 
-def convert_to_df(sentiment):
-    sentiment_dict = {'polarity': sentiment.polarity, 'subjectivity': sentiment.subjectivity}
-    sentiment_df = pd.DataFrame(sentiment_dict.items(), columns=['metric', 'value'])
-    return sentiment_df
+# Load model publik untuk Bahasa Indonesia
+@st.cache_resource
+def load_model():
+    model_name = "indolem/indobert-base-uncased-sentiment"
+    tokenizer = AutoTokenizer.from_pretrained(model_name)
+    model = AutoModelForSequenceClassification.from_pretrained(model_name)
+    return tokenizer, model
 
-def analyze_token_sentiment(docx):
-    analyzer = SentimentIntensityAnalyzer()
-    pos_list = []
-    neg_list = []
-    neu_list = []
-    for i in docx.split():
-        res = analyzer.polarity_scores(i)['compound']
-        if res > 0.1:
-            pos_list.append(i)
-            pos_list.append(res)
-        elif res <= -0.1:
-            neg_list.append(i)
-            neg_list.append(res)
-        else:
-            neu_list.append(i)
-    result = {'positives': pos_list, 'negatives': neg_list, 'neutral': neu_list}
-    return result
+tokenizer, model = load_model()
 
+# Fungsi analisis sentimen Bahasa Indonesia
+def predict_sentiment(text):
+    inputs = tokenizer(text, return_tensors="pt", truncation=True, padding=True)
+    outputs = model(**inputs)
+    probs = torch.nn.functional.softmax(outputs.logits, dim=-1)
+    labels = ['negative', 'neutral', 'positive']
+    predicted_label = labels[torch.argmax(probs)]
+    confidence = torch.max(probs).item()
+    return predicted_label, confidence, dict(zip(labels, probs[0].tolist()))
+
+# Konversi hasil ke dataframe
+def convert_to_df(prob_dict):
+    return pd.DataFrame(prob_dict.items(), columns=['sentiment', 'probability'])
+
+# Streamlit App
 def main():
-    st.title("Sentiment Analysis NLP App")
-    st.subheader("Streamlit Projects")
+    st.title("Analisis Sentimen Bahasa Indonesia 🇮🇩")
+    st.subheader("Menggunakan Model IndoBERT (IndoLEM)")
 
     menu = ["Home", "About"]
     choice = st.sidebar.selectbox("Menu", menu)
 
     if choice == "Home":
-        st.subheader("Home")
-        with st.form("nlpForm"):
-            raw_text = st.text_area("Enter Text Here")
-            submit_button = st.form_submit_button(label='Analyze')
+        st.subheader("Masukkan Teks")
 
-        # layout
+        with st.form("nlpForm"):
+            raw_text = st.text_area("Masukkan kalimat Bahasa Indonesia:")
+            submit_button = st.form_submit_button(label='Analisis')
+
         col1, col2 = st.columns(2)
+
         if submit_button:
             with col1:
-                st.info("Results")
-                sentiment = TextBlob(raw_text).sentiment
-                st.write(sentiment)
+                st.info("Hasil Analisis")
+                label, conf, prob_dict = predict_sentiment(raw_text)
+                st.write(f"Sentimen: **{label.upper()}** ({conf:.2f})")
 
-                # Emoji
-                if sentiment.polarity > 0:
-                    st.markdown("Sentiment:: Positive :smiley: ")
-                elif sentiment.polarity < 0:
-                    st.markdown("Sentiment:: Negative :angry: ")
+                if label == "positive":
+                    st.markdown("Hasil: **Positif 😄**")
+                elif label == "negative":
+                    st.markdown("Hasil: **Negatif 😠**")
                 else:
-                    st.markdown("Sentiment:: Neutral")
+                    st.markdown("Hasil: **Netral 😐**")
 
-                # Dataframe
-                result_df = convert_to_df(sentiment)
-                st.dataframe(result_df)
-
-                # Visualization
-                c = alt.Chart(result_df).mark_bar().encode(
-                    x='metric',
-                    y='value',
-                    color='metric')
-                st.altair_chart(c, use_container_width=True)
+                result_df = convert_to_df(prob_dict)
+                chart = alt.Chart(result_df).mark_bar().encode(
+                    x='sentiment',
+                    y='probability',
+                    color='sentiment'
+                )
+                st.altair_chart(chart, use_container_width=True)
 
             with col2:
-                st.info("Token Sentiment")
-                token_sentiments = analyze_token_sentiment(raw_text)
-                st.write(token_sentiments)
+                st.info("Detail Probabilitas")
+                st.dataframe(result_df)
+
     else:
-        st.subheader("About")
+        st.subheader("Tentang")
+        st.write("""
+        Aplikasi ini menggunakan model IndoBERT (`indolem/indobert-base-uncased-sentiment`)
+        dari Hugging Face untuk mendeteksi sentimen teks Bahasa Indonesia.
+        """)
 
 if __name__ == '__main__':
     main()
